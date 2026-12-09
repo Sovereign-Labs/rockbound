@@ -1,0 +1,56 @@
+name: Publish Release
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+jobs:
+  publish-crate:
+    name: Publish Crate
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.merged == true
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.event.pull_request.head.ref, 'release-plz-')
+    # required reviewers gate who can publish; crates.io trusted publisher is bound to this environment
+    environment: release
+    permissions:
+      contents: read
+      # crates.io trusted publishing: release-plz exchanges the OIDC token for a crates.io token
+      id-token: write
+
+    steps:
+      - name: Generate release automation token
+        id: release-app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          # release-plz looks up the merged release PR for the commit
+          permission-pull-requests: read
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.release-app-token.outputs.token }}
+
+      # librocksdb-sys needs libclang for bindgen; cargo publish verifies by building
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
+
+      - name: Setup toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Run release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ steps.release-app-token.outputs.token }}
